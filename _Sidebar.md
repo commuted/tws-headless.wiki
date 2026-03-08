@@ -28,6 +28,8 @@
 
 ---
 
+**[Plugin Manual](Plugin-Manual)** ← complete reference
+
 **[Plugin Design](Plugin-Design)**
 - File layout
 - Lifecycle methods
