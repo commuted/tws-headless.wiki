@@ -19,6 +19,7 @@
 - [How do I place a manual trade as a plugin instance?](#trade-as-a-plugin-instance)
 - [How do I send a custom request to a plugin?](#how-do-i-send-a-custom-request-to-a-plugin)
 - [How do I load multiple instances of a plugin?](#how-do-i-load-and-start-a-plugin)
+- [How do I manage a plugin's instrument list?](#how-do-i-manage-a-plugins-instrument-list)
 - [How do I reconcile plugin holdings with IB?](#how-do-i-reconcile-plugin-holdings-with-ib)
 - [How do I shut down gracefully?](#how-do-i-shut-down-gracefully)
 - [Full Command Reference](#full-command-reference)
@@ -348,6 +349,58 @@ Useful for testing `calculate_signals` without waiting for the next bar:
 
 ---
 
+## How do I manage a plugin's instrument list?
+
+Plugins that set `INSTRUMENT_COMPLIANCE = True` can only trade symbols in their registered instrument set. The list is stored per-slot in SQLite and can be read and modified live from the CLI without restarting the plugin.
+
+### List instruments
+```bash
+./ibctl.py plugin instruments list spy_momentum
+```
+Shows every registered symbol along with its weight bounds, exchange, currency, security type, and whether it is enabled.
+
+### Add or update an instrument
+```bash
+# Minimal — just a symbol
+./ibctl.py plugin instruments add spy_momentum SPY
+
+# With metadata
+./ibctl.py plugin instruments add spy_momentum QQQ --name "Nasdaq 100 ETF" \
+    --weight 0.5 --min-weight 0 --max-weight 1.0 \
+    --exchange SMART --currency USD --sec-type STK
+
+# Add a foreign stock
+./ibctl.py plugin instruments add global_plugin SMSN.IL \
+    --exchange IEX --currency ILS --sec-type STK
+```
+If the symbol already exists its metadata is replaced. The change is written to SQLite immediately; a running plugin sees it after the next `plugin instruments reload`.
+
+### Remove an instrument
+```bash
+./ibctl.py plugin instruments remove spy_momentum AAPL
+```
+
+### Enable / disable without removing
+```bash
+./ibctl.py plugin instruments disable spy_momentum QQQ
+./ibctl.py plugin instruments enable  spy_momentum QQQ
+```
+A disabled instrument stays in the list but `calculate_signals` should treat it as inactive. The compliance check still blocks fills for disabled symbols when `INSTRUMENT_COMPLIANCE = True`.
+
+### Clear all instruments
+```bash
+./ibctl.py plugin instruments clear spy_momentum
+```
+Removes every instrument for that slot. If compliance enforcement is on the plugin can no longer generate any trades until instruments are re-added.
+
+### Reload after external changes
+```bash
+./ibctl.py plugin instruments reload spy_momentum
+```
+Forces the running plugin to re-read its instrument list from SQLite into memory. Useful after bulk edits via `sqlite3` or after migrating instruments from a JSON file.
+
+---
+
 ## How do I reconcile plugin holdings with IB?
 
 Reconciliation compares what each plugin's ledger says it holds against the actual IB account positions.
@@ -421,6 +474,15 @@ This signals the engine to:
 | `plugin request NAME TYPE [JSON]` | Send typed request to plugin's `handle_request` |
 | `plugin message NAME [JSON]` | Send arbitrary JSON (delivers `request_type="message"`) |
 | `plugin help NAME` | Show plugin CLI help (calls `cli_help()`) |
+| `plugin instruments list NAME` | List registered instruments for a plugin instance |
+| `plugin instruments add NAME SYM [opts]` | Add or update an instrument (see flags below) |
+| `plugin instruments remove NAME SYM` | Remove an instrument |
+| `plugin instruments enable NAME SYM` | Enable an instrument |
+| `plugin instruments disable NAME SYM` | Disable an instrument without removing it |
+| `plugin instruments clear NAME` | Remove all instruments for a plugin instance |
+| `plugin instruments reload NAME` | Re-read instruments from SQLite into plugin memory |
+
+**`instruments add` flags:** `--name TEXT`, `--weight FLOAT`, `--min-weight FLOAT`, `--max-weight FLOAT`, `--exchange TEXT`, `--currency TEXT`, `--sec-type TEXT`, `--disabled`
 
 `NAME` is the plugin's class name; `SLOT` is the instance key assigned at load; `ID` is the UUID shown in `plugin list`. All are accepted interchangeably.
 

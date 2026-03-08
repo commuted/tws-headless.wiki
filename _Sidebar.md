@@ -22,6 +22,7 @@
 - [Stop or pause a plugin](CLI#how-do-i-stop-or-pause-a-plugin)
 - [Place a manual trade](CLI#how-do-i-place-a-manual-trade)
 - [Send a plugin request](CLI#how-do-i-send-a-custom-request-to-a-plugin)
+- [Manage instrument list](CLI#how-do-i-manage-a-plugins-instrument-list)
 - [Reconcile holdings](CLI#how-do-i-reconcile-plugin-holdings-with-ib)
 - [Shut down](CLI#how-do-i-shut-down-gracefully)
 - [Full command reference](CLI#full-command-reference)

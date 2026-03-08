@@ -564,15 +564,43 @@ class BasketPlugin(PluginBase):
 ```
 
 ```bash
-# Instance A: instruments.json contains SPY, QQQ
 ibctl plugin load plugins/basket/plugin.py=growth
-
-# Instance B: instruments.json contains AAPL, MSFT
 ibctl plugin load plugins/basket/plugin.py=tech
 ```
 
 Each instance is silently restricted to its own basket. No signal from
 `growth` can trigger a trade in `AAPL`.
+
+### Managing the instrument list from the CLI
+
+Instrument lists are stored **per slot in SQLite** and can be read and modified at any time — even while the plugin is running.
+
+```bash
+# Add instruments to each slot
+ibctl plugin instruments add growth SPY  --weight 0.6
+ibctl plugin instruments add growth QQQ  --weight 0.4
+ibctl plugin instruments add tech   AAPL --weight 0.5
+ibctl plugin instruments add tech   MSFT --weight 0.5
+
+# See what's registered
+ibctl plugin instruments list growth
+
+# Temporarily disable a symbol without removing it
+ibctl plugin instruments disable growth QQQ
+
+# Re-read from SQLite into the running plugin's memory
+ibctl plugin instruments reload growth
+
+# Remove one instrument permanently
+ibctl plugin instruments remove tech AAPL
+
+# Wipe the entire list for a slot
+ibctl plugin instruments clear tech
+```
+
+**`add` flags:** `--name TEXT`, `--weight FLOAT`, `--min-weight FLOAT`, `--max-weight FLOAT`, `--exchange TEXT`, `--currency TEXT`, `--sec-type TEXT`, `--disabled`
+
+**Migration:** If an `instruments.json` file exists in the plugin directory when the plugin is first loaded, it is automatically imported into SQLite. The import is idempotent and the source file is left intact as a backup.
 
 ---
 
