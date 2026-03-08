@@ -16,6 +16,7 @@
 - [How do I load and start a plugin?](#how-do-i-load-and-start-a-plugin)
 - [How do I stop or pause a plugin?](#how-do-i-stop-or-pause-a-plugin)
 - [How do I place a manual trade?](#how-do-i-place-a-manual-trade)
+- [How do I trade as a plugin instance?](#trade-as-a-plugin-instance)
 - [How do I send a custom request to a plugin?](#how-do-i-send-a-custom-request-to-a-plugin)
 - [How do I load multiple instances of a plugin?](#how-do-i-load-and-start-a-plugin)
 - [How do I reconcile plugin holdings with IB?](#how-do-i-reconcile-plugin-holdings-with-ib)
@@ -274,12 +275,28 @@ Append `--tif` to any order type:
 ```
 Default TIF is `day`.
 
-### Attribute the trade to a plugin
-Use `trade` instead of `order` to book the fill against a specific plugin's holdings:
+### Trade as a plugin instance
+
+Use `trade` instead of `order` to place a real IB order and book the fill against a specific plugin's holdings, commission tracking, and P&L ledger.
+
 ```bash
+# By plugin name (works when only one instance is loaded)
 ./ibctl.py trade momentum_5day BUY SPY 50 --confirm
-./ibctl.py trade momentum_5day SELL SPY 50 --reason "stop hit" --confirm
+
+# By slot name (required when multiple instances of the same class are running)
+./ibctl.py trade spy_momentum BUY SPY 100 --confirm
+./ibctl.py trade qqq_momentum BUY QQQ 75  --confirm
+
+# By UUID (always unambiguous)
+./ibctl.py trade a3f1c2d4-17e7-4ee5-ac03-282e0cd05c2b BUY SPY 50 --confirm
+
+# With a reason (logged in execution history)
+./ibctl.py trade spy_momentum SELL SPY 50 --reason "stop hit" --confirm
 ```
+
+The fill updates that instance's holdings (`current_cash`, `current_positions`), commissions are attributed to it, and P&L is reported against it — identical to a signal the plugin generated itself.
+
+Without `--confirm`, the command is a dry-run preview that shows what would be placed without placing it.
 
 ### Liquidate positions
 ```bash
@@ -426,7 +443,7 @@ Without `--confirm`, all transfer commands are dry-run previews.
 | Command | Description |
 |---------|-------------|
 | `order buy\|sell SYMBOL QTY [TYPE] [options] [--confirm]` | Place any order type |
-| `trade PLUGIN buy\|sell SYMBOL QTY [--confirm] [--reason TEXT]` | Order attributed to a plugin |
+| `trade NAME\|SLOT\|ID buy\|sell SYMBOL QTY [--confirm] [--reason TEXT]` | Order attributed to a plugin instance; updates its holdings and P&L |
 | `liquidate [SYMBOL] [--confirm]` | Liquidate one or all positions |
 
 **Order types:**
