@@ -1,0 +1,42 @@
+**TWS Headless**
+
+- [Home](Home)
+
+---
+
+**[Theory of Operation](Theory-of-Operation)**
+- Startup sequence
+- Market data & streams
+- Plugin execution
+- Holdings & bookkeeping
+- Order lifecycle
+- State persistence
+
+---
+
+**[CLI — Task Guide](CLI)**
+- [See what's going on](CLI#how-do-i-see-whats-going-on)
+- [Fund a plugin](CLI#how-do-i-fund-a-plugin)
+- [Transfer assets](CLI#how-do-i-transfer-assets-between-plugins)
+- [Load and start a plugin](CLI#how-do-i-load-and-start-a-plugin)
+- [Stop or pause a plugin](CLI#how-do-i-stop-or-pause-a-plugin)
+- [Place a manual trade](CLI#how-do-i-place-a-manual-trade)
+- [Send a plugin request](CLI#how-do-i-send-a-custom-request-to-a-plugin)
+- [Reconcile holdings](CLI#how-do-i-reconcile-plugin-holdings-with-ib)
+- [Shut down](CLI#how-do-i-shut-down-gracefully)
+- [Full command reference](CLI#full-command-reference)
+
+---
+
+**[Plugin Design](Plugin-Design)**
+- File layout
+- Lifecycle methods
+- State persistence
+- Market data streams
+- Trade signals
+- Order callbacks
+- Holdings management
+- MessageBus
+- ContractBuilder
+- Threading rules
+- Full example

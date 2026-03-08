@@ -1,0 +1,421 @@
+# CLI — Task Guide
+
+`ibctl` is the command-line interface to a running TWS Headless engine. It communicates over a Unix socket (`/tmp/tws_headless.sock` by default).
+
+```bash
+./ibctl.py [command] [args...] [--socket PATH] [--timeout SECS] [--json]
+```
+
+---
+
+## Table of Contents
+
+- [How do I see what's going on?](#how-do-i-see-whats-going-on)
+- [How do I fund a plugin?](#how-do-i-fund-a-plugin)
+- [How do I transfer assets between plugins?](#how-do-i-transfer-assets-between-plugins)
+- [How do I load and start a plugin?](#how-do-i-load-and-start-a-plugin)
+- [How do I stop or pause a plugin?](#how-do-i-stop-or-pause-a-plugin)
+- [How do I place a manual trade?](#how-do-i-place-a-manual-trade)
+- [How do I send a custom request to a plugin?](#how-do-i-send-a-custom-request-to-a-plugin)
+- [How do I reconcile plugin holdings with IB?](#how-do-i-reconcile-plugin-holdings-with-ib)
+- [How do I shut down gracefully?](#how-do-i-shut-down-gracefully)
+- [Full Command Reference](#full-command-reference)
+
+---
+
+## How do I see what's going on?
+
+### Account and portfolio overview
+```bash
+./ibctl.py status
+./ibctl.py summary
+./ibctl.py summary --json        # machine-readable
+```
+
+### All open positions
+```bash
+./ibctl.py positions
+```
+
+### All loaded plugins
+```bash
+./ibctl.py plugin list
+```
+
+### A specific plugin's positions and open orders
+```bash
+./ibctl.py plugin dump momentum_5day
+./ibctl.py plugin dump momentum_5day --json
+```
+
+### Plugin internal state
+```bash
+./ibctl.py plugin status momentum_5day
+```
+
+---
+
+## How do I fund a plugin?
+
+Funding a plugin means moving cash (or positions) from the `_unassigned` pool into the plugin's ledger. No IB orders are placed — this is bookkeeping only.
+
+### Step 1 — See what's available in the unassigned pool
+```bash
+./ibctl.py transfer list _unassigned
+```
+
+### Step 2 — Preview the transfer (no `--confirm`)
+```bash
+./ibctl.py transfer cash _unassigned momentum_5day 25000
+```
+The engine shows what would change without making any changes.
+
+### Step 3 — Execute the transfer
+```bash
+./ibctl.py transfer cash _unassigned momentum_5day 25000 --confirm
+```
+
+### Fund with an existing position instead of cash
+```bash
+# Preview
+./ibctl.py transfer position _unassigned momentum_5day SPY 100
+
+# Execute
+./ibctl.py transfer position _unassigned momentum_5day SPY 100 --confirm
+```
+
+### Fund with both cash and a position
+Run two transfers in sequence — one for cash, one for each position.
+
+### Return funds to the pool
+Transfer in the opposite direction:
+```bash
+./ibctl.py transfer cash momentum_5day _unassigned 25000 --confirm
+```
+
+---
+
+## How do I transfer assets between plugins?
+
+Transfers between any two plugins work the same as transfers to/from `_unassigned`.
+
+### Transfer cash
+```bash
+# From plugin A to plugin B
+./ibctl.py transfer cash plugin_a plugin_b 5000 --confirm
+```
+
+### Transfer a position
+```bash
+./ibctl.py transfer position plugin_a plugin_b SPY 50 --confirm
+```
+
+### See what a plugin holds that can be transferred
+```bash
+./ibctl.py transfer list plugin_a
+```
+
+### Notes
+- Both plugins must be loaded (not necessarily started)
+- The source must have sufficient cash/quantity
+- Negative amounts are not allowed — reverse the from/to instead
+- No confirmation prompt is shown without `--confirm`; always preview first
+
+---
+
+## How do I load and start a plugin?
+
+### Load a plugin
+```bash
+./ibctl.py plugin load plugins.momentum_5day.plugin
+```
+
+The path is a Python import path relative to the engine's working directory.
+
+With an optional descriptor (metadata tag visible in `plugin list`):
+```bash
+./ibctl.py plugin load plugins.momentum_5day.plugin "SPY momentum strategy"
+```
+
+### Start a loaded plugin
+```bash
+./ibctl.py plugin start momentum_5day
+```
+
+You can also use the plugin's UUID (shown in `plugin list`):
+```bash
+./ibctl.py plugin start a3f1c2d4-...
+```
+
+### Load and start in one go
+`plugin load` automatically transitions through LOADED; you still need `plugin start` to move to STARTED. The typical sequence is:
+
+```bash
+./ibctl.py plugin load plugins.momentum_5day.plugin
+./ibctl.py plugin start momentum_5day
+./ibctl.py transfer cash _unassigned momentum_5day 25000 --confirm
+```
+
+### Check it's running
+```bash
+./ibctl.py plugin list
+./ibctl.py plugin status momentum_5day
+```
+
+---
+
+## How do I stop or pause a plugin?
+
+### Freeze (pause without stopping)
+The plugin saves its state, `calculate_signals` stops being called, but streams and subscriptions remain active. Resume any time.
+```bash
+./ibctl.py plugin freeze momentum_5day
+./ibctl.py plugin resume momentum_5day
+```
+
+### Stop a plugin
+The plugin saves state, unsubscribes from streams and MessageBus, and transitions to STOPPED. Holdings are preserved.
+```bash
+./ibctl.py plugin stop momentum_5day
+```
+
+### Unload a plugin
+Stops (if running) then removes it from the engine. Holdings remain in SQLite for the next load.
+```bash
+./ibctl.py plugin unload momentum_5day
+```
+
+### Disable signal generation without stopping
+The plugin keeps running (receiving data, callbacks fire) but `calculate_signals` is skipped.
+```bash
+./ibctl.py plugin disable momentum_5day
+./ibctl.py plugin enable momentum_5day
+```
+
+### Pause all plugins at once
+```bash
+./ibctl.py pause
+./ibctl.py resume
+```
+
+---
+
+## How do I place a manual trade?
+
+### Simple market order
+```bash
+./ibctl.py order buy  SPY 100
+./ibctl.py order sell QQQ  50 --confirm
+```
+
+### Limit order
+```bash
+./ibctl.py order buy  AAPL 25 limit 175.00 --confirm
+./ibctl.py order sell MSFT 30 limit 420.00
+```
+
+### Stop order
+```bash
+./ibctl.py order sell SPY 100 stop 445.00 --confirm
+```
+
+### Stop-limit order
+```bash
+# stop price, then limit price
+./ibctl.py order sell SPY 100 stop-limit 445 443 --confirm
+```
+
+### Trailing stop — fixed amount
+```bash
+./ibctl.py order sell SPY 100 trail 2.50 --confirm
+```
+
+### Trailing stop — percentage
+```bash
+./ibctl.py order sell SPY 100 trail 0.5% --confirm
+```
+
+### Market on Close / Market on Open
+```bash
+./ibctl.py order buy SPY 100 moc --confirm
+./ibctl.py order buy SPY 100 moo --confirm
+```
+
+### Limit on Close / Limit on Open
+```bash
+./ibctl.py order sell QQQ 50 loc 390.00 --confirm
+./ibctl.py order buy  QQQ 50 loo 385.00 --confirm
+```
+
+### Time in force
+Append `--tif` to any order type:
+```bash
+./ibctl.py order buy SPY 100 limit 450 --tif gtc --confirm   # Good-til-cancelled
+./ibctl.py order buy SPY 100 limit 450 --tif ioc             # Immediate-or-cancel
+./ibctl.py order buy SPY 100 limit 450 --tif fok             # Fill-or-kill
+```
+Default TIF is `day`.
+
+### Attribute the trade to a plugin
+Use `trade` instead of `order` to book the fill against a specific plugin's holdings:
+```bash
+./ibctl.py trade momentum_5day BUY SPY 50 --confirm
+./ibctl.py trade momentum_5day SELL SPY 50 --reason "stop hit" --confirm
+```
+
+### Liquidate positions
+```bash
+./ibctl.py liquidate SPY --confirm        # One symbol
+./ibctl.py liquidate --confirm            # Everything
+```
+
+---
+
+## How do I send a custom request to a plugin?
+
+Plugins implement `handle_request(request_type, payload)`. You can invoke it from the CLI:
+
+```bash
+# No payload
+./ibctl.py plugin request momentum_5day get_status
+
+# With JSON payload
+./ibctl.py plugin request momentum_5day set_period '{"period": 20}'
+
+# Get the response as JSON
+./ibctl.py plugin request momentum_5day get_status --json
+```
+
+The response always has a `"success"` key. On success, data is under `"data"`.
+
+### Trigger one execution cycle manually
+Useful for testing `calculate_signals` without waiting for the next bar:
+```bash
+./ibctl.py plugin trigger momentum_5day
+```
+
+---
+
+## How do I reconcile plugin holdings with IB?
+
+Reconciliation compares what each plugin's ledger says it holds against the actual IB account positions.
+
+```bash
+./ibctl.py reconcile
+./ibctl.py reconcile --json      # Machine-readable report
+```
+
+The report shows:
+- Positions the plugin claims but IB doesn't have
+- Positions IB has that no plugin claims
+- Cash discrepancies
+
+Reconciliation is **advisory** — it reports differences but does not auto-correct them. Use transfers to realign bookkeeping.
+
+---
+
+## How do I shut down gracefully?
+
+```bash
+./ibctl.py stop
+```
+
+This signals the engine to:
+1. Stop all plugins (saving state)
+2. Cancel open IB subscriptions
+3. Close the IB connection
+4. Exit
+
+---
+
+## Full Command Reference
+
+### Connection options (all commands)
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--socket PATH` | `/tmp/tws_headless.sock` | Unix socket path |
+| `--timeout SECS` | 10 | Command timeout |
+| `--json` | off | Force JSON output |
+
+---
+
+### Status & information
+
+| Command | Description |
+|---------|-------------|
+| `status` | Account overview and net liquidation |
+| `positions` | All positions with P&L |
+| `summary` | Plugin-by-plugin breakdown |
+| `help` | List all commands |
+
+---
+
+### Plugin management
+
+| Command | Description |
+|---------|-------------|
+| `plugin list` | All loaded plugins, their state, instance ID |
+| `plugin load PATH [DESCRIPTOR]` | Load a plugin from Python import path |
+| `plugin unload NAME\|ID` | Unload plugin (stops first if needed) |
+| `plugin status NAME\|ID` | Plugin state, holdings summary |
+| `plugin start NAME\|ID` | Transition LOADED → STARTED |
+| `plugin stop NAME\|ID` | Transition STARTED/FROZEN → STOPPED |
+| `plugin freeze NAME\|ID` | Pause signal generation, keep streams |
+| `plugin resume NAME\|ID` | Resume from FROZEN |
+| `plugin enable NAME\|ID` | Re-enable signal generation |
+| `plugin disable NAME\|ID` | Suppress signals without stopping |
+| `plugin trigger NAME\|ID` | Run one `calculate_signals` cycle now |
+| `plugin dump NAME\|ID` | Positions, open orders, holdings detail |
+| `plugin request NAME TYPE [JSON]` | Send custom request to plugin |
+
+`NAME` is the plugin's snake_case name; `ID` is the UUID shown in `plugin list`.
+
+---
+
+### Transfers
+
+| Command | Description |
+|---------|-------------|
+| `transfer list PLUGIN` | Show cash and positions available to transfer |
+| `transfer cash FROM TO AMOUNT [--confirm]` | Move cash between plugins |
+| `transfer position FROM TO SYMBOL QTY [--confirm]` | Move position between plugins |
+
+Without `--confirm`, all transfer commands are dry-run previews.
+
+---
+
+### Orders
+
+| Command | Description |
+|---------|-------------|
+| `order buy\|sell SYMBOL QTY [TYPE] [options] [--confirm]` | Place any order type |
+| `trade PLUGIN buy\|sell SYMBOL QTY [--confirm] [--reason TEXT]` | Order attributed to a plugin |
+| `liquidate [SYMBOL] [--confirm]` | Liquidate one or all positions |
+
+**Order types:**
+
+| Type syntax | IB order type |
+|-------------|--------------|
+| *(omitted)* | Market (MKT) |
+| `limit PRICE` | Limit (LMT) |
+| `stop PRICE` | Stop (STP) |
+| `stop-limit STOP LIMIT` | Stop-Limit (STP LMT) |
+| `trail AMOUNT` | Trailing Stop — fixed |
+| `trail N%` | Trailing Stop — percentage |
+| `moc` | Market on Close |
+| `loc PRICE` | Limit on Close |
+| `moo` | Market on Open |
+| `loo PRICE` | Limit on Open |
+
+**TIF values:** `day` (default) · `gtc` · `ioc` · `fok`
+
+---
+
+### System control
+
+| Command | Description |
+|---------|-------------|
+| `pause` | Freeze all plugins |
+| `resume` | Resume all plugins |
+| `reconcile [--json]` | Compare plugin ledgers to IB account |
+| `stop` | Graceful engine shutdown |
