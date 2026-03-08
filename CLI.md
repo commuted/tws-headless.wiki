@@ -16,7 +16,7 @@
 - [How do I load and start a plugin?](#how-do-i-load-and-start-a-plugin)
 - [How do I stop or pause a plugin?](#how-do-i-stop-or-pause-a-plugin)
 - [How do I place a manual trade?](#how-do-i-place-a-manual-trade)
-- [How do I trade as a plugin instance?](#trade-as-a-plugin-instance)
+- [How do I place a manual trade as a plugin instance?](#trade-as-a-plugin-instance)
 - [How do I send a custom request to a plugin?](#how-do-i-send-a-custom-request-to-a-plugin)
 - [How do I load multiple instances of a plugin?](#how-do-i-load-and-start-a-plugin)
 - [How do I reconcile plugin holdings with IB?](#how-do-i-reconcile-plugin-holdings-with-ib)
