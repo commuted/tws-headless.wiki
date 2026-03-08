@@ -8,9 +8,10 @@ TWS Headless is an asyncio-native trading engine for Interactive Brokers. It con
 
 | Page | Description |
 |------|-------------|
-| [Theory of Operation](Theory-of-Operation) | How the system works end-to-end |
-| [Plugin Design](Plugin-Design) | How to write, load, and run plugins |
-| [CLI — Task Guide](CLI) | How to do common tasks from the command line |
+| [Theory of Operation](Theory-of-Operation) | How the system works end-to-end: startup, market data, plugin execution, order lifecycle, state persistence |
+| [CLI — Task Guide](CLI) | How to do common tasks from the command line: fund plugins, transfer assets, place orders, manage plugins |
+| [Plugin Design](Plugin-Design) | Concise guide to writing plugins: lifecycle, streams, signals, callbacks, holdings, MessageBus, full example |
+| [Plugin Manual](Plugin-Manual) | Complete authoring reference: every method, every field, every option |
 
 ---
 
