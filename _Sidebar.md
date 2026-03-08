@@ -40,5 +40,8 @@
 - Holdings management
 - MessageBus
 - ContractBuilder
+- Instrument compliance
+- Multiple instances (slots)
+- CLI help & messaging
 - Threading rules
 - Full example

@@ -91,6 +91,7 @@ class MyStrategyPlugin(PluginBase):
 |-----------|------|-------------|
 | `VERSION` | `str` | Stored with saved state (for migration logic) |
 | `IS_SYSTEM_PLUGIN` | `bool` | Default `False`. `True` prevents `plugin unload` |
+| `INSTRUMENT_COMPLIANCE` | `bool` | Default `False`. `True` blocks signals for symbols not in the plugin's instrument set |
 
 ---
 
@@ -152,9 +153,19 @@ Called by the executive on each execution tick (bar boundary or timer).
 - Exceptions are caught and counted toward the circuit breaker (5 consecutive → breaker trips)
 
 ### `handle_request(self, request_type, payload) -> Dict`
-Called from the socket thread when `plugin request` is used.
+Called from the socket thread when `plugin request` or `plugin message` is used.
+- `plugin request <name> <type> [json]` delivers the literal `<type>` string
+- `plugin message <name> [json]` delivers `request_type="message"`
 - Must return `{"success": True/False, ...}`
 - Keep fast; no blocking
+
+### `cli_help(self) -> str`
+Optional but strongly recommended. Return a human-readable string documenting
+your plugin's custom `handle_request` commands. Retrieved with:
+```bash
+ibctl plugin help my_strategy
+```
+Default implementation returns a generic "no custom commands" string.
 
 ---
 
@@ -522,7 +533,46 @@ The executive removes the plugin asynchronously — safe to call from any callba
 | `handle_request` types | `snake_case` | `"get_status"`, `"set_period"` |
 | State dict keys | `snake_case` | `"bar_count"`, `"last_signal"` |
 
-Plugin names must be **unique** across all loaded plugins.
+### Multiple instances
+
+Load the same plugin class twice by assigning each a unique **slot** with the `=` syntax:
+
+```bash
+ibctl plugin load plugins/strategy/plugin.py=spy_leg
+ibctl plugin load plugins/strategy/plugin.py=qqq_leg
+```
+
+Each instance has fully independent state, holdings, and CLI address (`spy_leg`, `qqq_leg`).
+Combine with `INSTRUMENT_COMPLIANCE = True` to enforce per-instance security restrictions.
+
+---
+
+## Instrument Compliance
+
+Set `INSTRUMENT_COMPLIANCE = True` on your plugin class to opt in to
+instrument-set enforcement. The executive will **block any `TradeSignal`
+whose symbol is not in the plugin's registered instrument set** and log a
+warning. This is a no-op for plugins that only signal on their registered
+symbols, but essential when running multiple instances of the same class on
+different baskets:
+
+```python
+class BasketPlugin(PluginBase):
+    INSTRUMENT_COMPLIANCE = True
+    VERSION = "1.0.0"
+    ...
+```
+
+```bash
+# Instance A: instruments.json contains SPY, QQQ
+ibctl plugin load plugins/basket/plugin.py=growth
+
+# Instance B: instruments.json contains AAPL, MSFT
+ibctl plugin load plugins/basket/plugin.py=tech
+```
+
+Each instance is silently restricted to its own basket. No signal from
+`growth` can trigger a trade in `AAPL`.
 
 ---
 
@@ -617,4 +667,11 @@ class SMACrossoverPlugin(PluginBase):
                 "position": self._position,
             }}
         return {"success": False, "message": f"Unknown: {request_type}"}
+
+    def cli_help(self) -> str:
+        return (
+            "sma_crossover commands:\n"
+            "  plugin request sma_crossover get_status {}\n"
+            "    → {bars, position}\n"
+        )
 ```

@@ -17,6 +17,7 @@
 - [How do I stop or pause a plugin?](#how-do-i-stop-or-pause-a-plugin)
 - [How do I place a manual trade?](#how-do-i-place-a-manual-trade)
 - [How do I send a custom request to a plugin?](#how-do-i-send-a-custom-request-to-a-plugin)
+- [How do I load multiple instances of a plugin?](#how-do-i-load-and-start-a-plugin)
 - [How do I reconcile plugin holdings with IB?](#how-do-i-reconcile-plugin-holdings-with-ib)
 - [How do I shut down gracefully?](#how-do-i-shut-down-gracefully)
 - [Full Command Reference](#full-command-reference)
@@ -131,6 +132,23 @@ Transfers between any two plugins work the same as transfers to/from `_unassigne
 ```
 
 The path is a Python import path relative to the engine's working directory.
+
+### Load with a named slot (for multiple instances)
+Append `=slot_name` to the path to assign a stable instance key. Each slot
+gets independent state, holdings, and a distinct CLI address:
+
+```bash
+./ibctl.py plugin load plugins.momentum_5day.plugin=spy_momentum
+./ibctl.py plugin load plugins.momentum_5day.plugin=qqq_momentum
+
+# Now address each by slot name
+./ibctl.py plugin start spy_momentum
+./ibctl.py plugin start qqq_momentum
+./ibctl.py transfer cash _unassigned spy_momentum 25000 --confirm
+./ibctl.py transfer cash _unassigned qqq_momentum 25000 --confirm
+```
+
+Without `=slot`, the plugin's own name (from `super().__init__("name", ...)`) is used as the slot.
 
 With an optional descriptor (metadata tag visible in `plugin list`):
 ```bash
@@ -288,6 +306,23 @@ Plugins implement `handle_request(request_type, payload)`. You can invoke it fro
 
 The response always has a `"success"` key. On success, data is under `"data"`.
 
+### General-purpose messaging
+
+Use `plugin message` to send arbitrary JSON to a plugin without specifying a request type.
+Inside the plugin, `request_type` will be `"message"`:
+
+```bash
+./ibctl.py plugin message momentum_5day '{"action": "reset", "value": 0.5}'
+```
+
+### Get a plugin's CLI help
+
+Well-behaved plugins implement `cli_help()` to document their commands:
+
+```bash
+./ibctl.py plugin help momentum_5day
+```
+
 ### Trigger one execution cycle manually
 Useful for testing `calculate_signals` without waiting for the next bar:
 ```bash
@@ -355,20 +390,22 @@ This signals the engine to:
 | Command | Description |
 |---------|-------------|
 | `plugin list` | All loaded plugins, their state, instance ID |
-| `plugin load PATH [DESCRIPTOR]` | Load a plugin from Python import path |
-| `plugin unload NAME\|ID` | Unload plugin (stops first if needed) |
-| `plugin status NAME\|ID` | Plugin state, holdings summary |
-| `plugin start NAME\|ID` | Transition LOADED → STARTED |
-| `plugin stop NAME\|ID` | Transition STARTED/FROZEN → STOPPED |
-| `plugin freeze NAME\|ID` | Pause signal generation, keep streams |
-| `plugin resume NAME\|ID` | Resume from FROZEN |
-| `plugin enable NAME\|ID` | Re-enable signal generation |
-| `plugin disable NAME\|ID` | Suppress signals without stopping |
-| `plugin trigger NAME\|ID` | Run one `calculate_signals` cycle now |
-| `plugin dump NAME\|ID` | Positions, open orders, holdings detail |
-| `plugin request NAME TYPE [JSON]` | Send custom request to plugin |
+| `plugin load PATH[=SLOT] [DESC]` | Load plugin; optional `=SLOT` assigns instance key |
+| `plugin unload NAME\|SLOT\|ID` | Unload plugin (stops first if needed) |
+| `plugin status NAME\|SLOT\|ID` | Plugin state, holdings summary |
+| `plugin start NAME\|SLOT\|ID` | Transition LOADED → STARTED |
+| `plugin stop NAME\|SLOT\|ID` | Transition STARTED/FROZEN → STOPPED |
+| `plugin freeze NAME\|SLOT\|ID` | Pause signal generation, keep streams |
+| `plugin resume NAME\|SLOT\|ID` | Resume from FROZEN |
+| `plugin enable NAME\|SLOT\|ID` | Re-enable signal generation |
+| `plugin disable NAME\|SLOT\|ID` | Suppress signals without stopping |
+| `plugin trigger NAME\|SLOT\|ID` | Run one `calculate_signals` cycle now |
+| `plugin dump NAME\|SLOT\|ID` | Positions, open orders, holdings detail |
+| `plugin request NAME TYPE [JSON]` | Send typed request to plugin's `handle_request` |
+| `plugin message NAME [JSON]` | Send arbitrary JSON (delivers `request_type="message"`) |
+| `plugin help NAME` | Show plugin CLI help (calls `cli_help()`) |
 
-`NAME` is the plugin's snake_case name; `ID` is the UUID shown in `plugin list`.
+`NAME` is the plugin's class name; `SLOT` is the instance key assigned at load; `ID` is the UUID shown in `plugin list`. All are accepted interchangeably.
 
 ---
 
