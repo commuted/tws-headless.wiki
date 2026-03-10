@@ -13,6 +13,8 @@ Complete reference for writing plugins for TWS Headless.
 5. [Constructor](#5-constructor)
 6. [Lifecycle Methods](#6-lifecycle-methods)
 7. [State Persistence](#7-state-persistence)
+   - 7.1 [Plugin Instance Registry](#71-plugin-instance-registry)
+   - 7.2 [Export / Import — Portable Instances](#72-export--import--portable-instances)
 8. [Market Data Streams](#8-market-data-streams)
    - 8.1 [Throttled ticks and bars](#81-throttled-ticks-and-bars-reqmktdata--reqrealtimebars)
    - 8.2 [Tick-by-tick data](#82-tick-by-tick-data-reqtickbytick)
@@ -311,14 +313,21 @@ def calculate_signals(self) -> List[TradeSignal]:
 
 ## 7. State Persistence
 
-State is saved to and loaded from `<base_path>/state.json`. The file is
-JSON. Any JSON-serializable value is accepted as the dict value.
+All plugin persistence is backed by a single SQLite database at
+`~/.ib_plugin_store.db` (schema version 3). The database contains six
+tables: `plugin_states`, `plugin_holdings`, `plugin_positions`,
+`plugin_instruments`, `plugin_registry`, and `migration_log`. Plugins
+interact with this store through the `PluginBase` helper methods and
+through `PluginStore` directly when needed.
+
+Legacy `state.json`, `holdings.json`, and `instruments.json` files are
+migrated into SQLite automatically on first load and are then ignored.
 
 ### `save_state(state: Dict[str, Any]) -> bool`
 
-Overwrites the state file. The engine adds metadata automatically
-(`plugin_name`, `plugin_version`, `saved_at`). Call in `stop()` and
-`freeze()`.
+Writes the state dict to the `plugin_states` table keyed by
+`plugin.slot`. The engine records `plugin_name`, `plugin_version`, and
+`saved_at` automatically. Call in `stop()` and `freeze()`.
 
 ```python
 self.save_state({
@@ -330,7 +339,8 @@ self.save_state({
 
 ### `load_state() -> Dict[str, Any]`
 
-Returns the saved dict, or `{}` if no file exists. Call in `start()`.
+Returns the saved dict, or `{}` if no state row exists. Call in
+`start()`.
 
 ```python
 saved = self.load_state()
@@ -339,6 +349,262 @@ self._bar_count = saved.get("bar_count", 0)
 
 The metadata keys `plugin_name`, `plugin_version`, and `saved_at` are
 present in the returned dict but should be ignored.
+
+---
+
+### 7.1 Plugin Instance Registry
+
+The engine maintains a `plugin_registry` table that is the authoritative
+record of which plugin instances exist, which class file they came from,
+and what lifecycle status they held at last shutdown. This drives two
+features: **auto-reload on engine restart** and **portable export /
+import**.
+
+#### When the registry is written
+
+The registry is updated automatically on every lifecycle transition for
+file-loaded (non-system) plugins. Plugins registered programmatically
+via `register_plugin()` without a source file are not tracked.
+
+| Event            | Status written |
+|------------------|----------------|
+| `plugin load`    | `'unloaded'`   |
+| `plugin start`   | `'started'`    |
+| `plugin freeze`  | `'frozen'`     |
+| `plugin resume`  | `'started'`    |
+| `plugin stop`    | `'unloaded'`   |
+| `plugin unload`  | `'unloaded'`   |
+
+#### `plugin_registry` table schema
+
+```sql
+CREATE TABLE plugin_registry (
+    slot        TEXT PRIMARY KEY,
+    -- Stable instance storage key; same PK used by all other plugin tables.
+    class_path  TEXT NOT NULL,
+    -- Absolute path to the .py file the plugin was loaded from.
+    version     TEXT NOT NULL DEFAULT '',
+    -- plugin.VERSION recorded at load time.
+    status      TEXT NOT NULL DEFAULT 'unloaded'
+                CHECK(status IN ('unloaded', 'started', 'frozen')),
+    config      TEXT,
+    -- plugin.descriptor serialised as JSON; NULL if no descriptor was set.
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+```
+
+`slot` equals `plugin.slot` (the stable per-instance storage key set at
+load time, defaulting to the plugin name). Multiple instances of the
+same plugin class loaded with different slots each get their own row.
+
+#### Auto-reload on engine start
+
+When the engine starts, `reload_registered_plugins()` runs automatically
+after the account reconciliation step. It reads every row in
+`plugin_registry` and:
+
+- **`status = 'started'`** — calls `load_plugin_from_file` then
+  `start_plugin`. The plugin resumes trading without operator
+  intervention.
+- **`status = 'frozen'`** — calls `load_plugin_from_file` only. The
+  plugin is loaded but paused; the operator issues `plugin resume` when
+  ready.
+- **`status = 'unloaded'`** — skipped. The plugin was deliberately
+  stopped before shutdown.
+
+Slots already present in memory and slots whose `class_path` file is
+missing are skipped (the latter also logs a warning).
+
+#### `config` property
+
+`PluginBase` exposes a `config` property that returns `self.descriptor`
+when it is a `dict`, or `None` otherwise. This is a safe accessor for
+per-instance configuration passed at load time.
+
+```python
+# Safely read per-instance config in start() or handle_request():
+symbol = (self.config or {}).get("symbol", "SPY")
+```
+
+#### PluginStore registry methods
+
+Access these via `get_plugin_store()` from `ib.plugin_store`:
+
+```python
+from ib.plugin_store import get_plugin_store
+store = get_plugin_store()
+```
+
+**`upsert_registry(slot, class_path, version, status, config=None) -> bool`**
+
+Insert or replace a registry row. On conflict the `created_at` timestamp
+is preserved; only `class_path`, `version`, `status`, `config`, and
+`updated_at` are overwritten. `config` is any JSON-serialisable value
+(dict, list, or scalar); stored as a JSON blob.
+
+```python
+store.upsert_registry(
+    slot="nav1",
+    class_path="/plugins/ship_navigator/plugin.py",
+    version="2.0.0",
+    status="started",
+    config={"symbol": "SPY", "threshold": 0.5},
+)
+```
+
+**`get_registry_entry(slot) -> Optional[Dict]`**
+
+Return a single row as a plain dict with `config` already parsed from
+JSON, or `None` if the slot is not registered.
+
+```python
+entry = store.get_registry_entry("nav1")
+# {
+#   "slot": "nav1",
+#   "class_path": "/plugins/ship_navigator/plugin.py",
+#   "version": "2.0.0",
+#   "status": "started",
+#   "config": {"symbol": "SPY", "threshold": 0.5},
+#   "created_at": "2024-01-01T09:00:00",
+#   "updated_at": "2024-06-01T15:00:00"
+# }
+```
+
+**`list_registry(status_filter=None) -> List[Dict]`**
+
+Return all rows, optionally filtered to a single status value
+(`'unloaded'`, `'started'`, or `'frozen'`). Used internally by
+`reload_registered_plugins`.
+
+```python
+running = store.list_registry(status_filter="started")
+```
+
+**`delete_registry_entry(slot) -> bool`**
+
+Remove the registry row for one slot. Does not remove state, holdings,
+or instruments — those are keyed separately and remain in place.
+
+```python
+store.delete_registry_entry("nav1")
+```
+
+---
+
+### 7.2 Export / Import — Portable Instances
+
+A plugin instance can be exported as a self-contained JSON document and
+imported onto another machine, after a reinstall, or as a named backup.
+The document bundles the registry row, state, holdings, and instrument
+list into one atomic snapshot.
+
+#### Export document format
+
+```json
+{
+  "slot":          "nav1",
+  "class_path":    "/absolute/path/to/plugin.py",
+  "version":       "2.0.0",
+  "config":        {"symbol": "SPY", "threshold": 0.5},
+  "state":         {"bar_count": 1042, "last_signal": "BUY"},
+  "holdings": {
+    "plugin":      "nav1",
+    "initial_funding":  {
+      "cash": 50000.0,
+      "positions": []
+    },
+    "current_holdings": {
+      "cash": 48500.0,
+      "positions": [
+        {
+          "symbol": "SPY",
+          "quantity": 10,
+          "cost_basis": 450.0,
+          "current_price": 460.0,
+          "market_value": 4600.0
+        }
+      ]
+    },
+    "created_at":   "2024-01-01T09:00:00",
+    "last_updated": "2024-06-01T15:30:00"
+  },
+  "instruments": [
+    {
+      "symbol": "SPY", "name": "S&P 500 ETF",
+      "weight": 1.0, "min_weight": 0.0, "max_weight": 100.0,
+      "enabled": true, "exchange": "SMART",
+      "currency": "USD", "sec_type": "STK"
+    }
+  ],
+  "exported_at":    "2024-06-01T16:00:00",
+  "schema_version": 3
+}
+```
+
+`state` and `holdings` are `null` when nothing has been saved yet.
+`instruments` is `[]` when none are configured. `config` is `null` if
+no descriptor was set.
+
+`import_instance` **always forces `status = 'unloaded'`** regardless of
+what the document says. The imported plugin does not auto-start; the
+operator loads and starts it explicitly.
+
+#### PluginStore methods
+
+**`export_instance(slot) -> Optional[Dict]`**
+
+Assemble and return the portable document for a slot in one database
+read. Returns `None` if the slot has no registry row.
+
+```python
+from ib.plugin_store import get_plugin_store
+doc = get_plugin_store().export_instance("nav1")
+if doc:
+    import json
+    with open("nav1_backup.json", "w") as f:
+        json.dump(doc, f, indent=2)
+```
+
+**`import_instance(data: Dict) -> bool`**
+
+Write the document back to the database in one transaction. Upserts
+`plugin_registry`, `plugin_states`, `plugin_holdings`,
+`plugin_positions`, and `plugin_instruments`. Forces `status =
+'unloaded'`. Returns `False` if `slot` or `class_path` is missing from
+the document.
+
+```python
+with open("nav1_backup.json") as f:
+    doc = json.load(f)
+ok = get_plugin_store().import_instance(doc)
+```
+
+#### PluginExecutive wrappers
+
+```python
+# Thin delegates — identical semantics to the PluginStore methods above.
+doc = executive.export_plugin("nav1")          # -> Optional[Dict]
+ok  = executive.import_plugin(doc)             # -> bool
+```
+
+#### CLI
+
+```bash
+# Export to a file
+./ibctl.py plugin export nav1 /tmp/nav1_backup.json
+
+# Export inline (JSON returned in the command response body)
+./ibctl.py plugin export nav1
+
+# Import from a file (data written to DB; plugin is NOT started)
+./ibctl.py plugin import /tmp/nav1_backup.json
+# → "Imported slot 'nav1' — use 'plugin load' to activate"
+
+# Load and start the imported instance normally
+./ibctl.py plugin load /path/to/plugin.py=nav1
+./ibctl.py plugin start nav1
+```
 
 ---
 

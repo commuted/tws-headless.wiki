@@ -30,6 +30,8 @@
 ---
 
 **[Plugin Manual](Plugin-Manual)** ← complete reference
+- [Instance Registry](Plugin-Manual#71-plugin-instance-registry)
+- [Export / Import](Plugin-Manual#72-export--import--portable-instances)
 
 **[Plugin Design](Plugin-Design)**
 - File layout
