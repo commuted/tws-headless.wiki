@@ -33,6 +33,13 @@
 - [Instance Registry](Plugin-Manual#71-plugin-instance-registry)
 - [Export / Import](Plugin-Manual#72-export--import--portable-instances)
 
+**[Bar Store](Bar-Store)**
+- [Concepts](Bar-Store#concepts)
+- [API reference](Bar-Store#api-reference)
+- [CLI — historical fetch/coverage/purge](Bar-Store#cli--ibctlpy-historical)
+- [Using BarStore in a plugin](Bar-Store#using-barstore-in-a-plugin)
+- [Paper test](Bar-Store#paper-test)
+
 **[Plugin Design](Plugin-Design)**
 - File layout
 - Lifecycle methods
