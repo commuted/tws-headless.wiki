@@ -155,8 +155,11 @@ WAL journal mode is enabled for concurrent read access.
 
 ## CLI — `ibctl.py historical`
 
-Fetch bars from IB through the running engine and optionally persist them to a
-BarStore DB. Useful for building test fixtures or pre-loading a cache.
+Fetch bars from IB through the running engine and save them to a persistent
+BarStore DB. Every fetch is automatically recorded — no extra flags needed.
+
+**Default DB path:** `historical/bars.db` (relative to `ibctl.py`).
+Change it once with `set-db`; the path is stored in `historical/config.json`.
 
 ### `historical fetch`
 
@@ -170,19 +173,14 @@ Options:
   --what TRADES            TRADES | MIDPOINT | BID | ASK (default: TRADES)
   --type etf               Contract type: etf (default) | stock | forex
   --no-rth                 Include extended-hours bars
-  --db PATH                Save bars to a BarStore SQLite DB
 ```
 
 **Examples:**
 
 ```bash
-# Preview — fetch and print a table, no DB write
 ./ibctl.py historical fetch GLD
 ./ibctl.py historical fetch GLD --bar-size "5 mins" --duration "2 D"
 ./ibctl.py historical fetch EUR --type forex --what MIDPOINT --no-rth
-
-# Fetch and persist
-./ibctl.py historical fetch GLD --bar-size "5 mins" --duration "30 D" --db gld.db
 ```
 
 Output:
@@ -196,18 +194,19 @@ Output:
   ...
   20260319 15:55:00 US/E    426.18    427.07    426.07    426.43     533,196
 
-[DB] Saved 156 bar(s) to gld.db  [GLD / 5 mins / TRADES]
+[DB] Saved 156 bar(s) to /path/to/historical/bars.db  [GLD / 5 mins / TRADES]
 ```
 
 ### `historical coverage`
 
 ```bash
-./ibctl.py historical coverage --db PATH [--symbol SYMBOL]
+./ibctl.py historical coverage [--symbol SYMBOL]
 ```
 
-Shows what is cached in a local BarStore DB. No engine connection needed.
+Shows what is cached in the configured DB. No engine connection needed.
 
 ```
+DB: /home/ron/claude/ib/historical/bars.db
 Symbol   BarSize    What       RTH     Bars  Intervals
 --------------------------------------------------------------------------------
 GLD      5 mins     TRADES     Y        156  2026-03-18T13:30:00..2026-03-19T21:00:00
@@ -216,11 +215,20 @@ GLD      5 mins     TRADES     Y        156  2026-03-18T13:30:00..2026-03-19T21:
 ### `historical purge`
 
 ```bash
-./ibctl.py historical purge --db PATH --symbol SYMBOL \
-    [--bar-size "5 mins"] [--what TRADES] [--no-rth]
+./ibctl.py historical purge --symbol SYMBOL [--bar-size "5 mins"] [--what TRADES] [--no-rth]
 ```
 
-Deletes a series from a local BarStore DB. No engine connection needed.
+Deletes a series from the configured DB. No engine connection needed.
+
+### `historical set-db` / `get-db`
+
+```bash
+./ibctl.py historical set-db /data/bars.db   # persist a new DB path
+./ibctl.py historical get-db                 # show current DB path
+```
+
+`set-db` writes the path to `historical/config.json`. All subsequent
+`fetch`, `coverage`, and `purge` calls use that path.
 
 ---
 
