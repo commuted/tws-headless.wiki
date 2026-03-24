@@ -96,6 +96,27 @@ for entry in store.coverage_summary(symbol="GLD"):
 
 ---
 
+### `insert_bar(symbol, bar_size, what_to_show, use_rth, bar)`
+
+Insert a single bar into the cache. Called automatically by
+`subscribe_live_bars()` for every bar received — you rarely need to call
+this directly.
+
+```python
+store.insert_bar(
+    symbol       = "GLD",
+    bar_size     = "5 mins",
+    what_to_show = "TRADES",
+    use_rth      = True,
+    bar          = bar_data,   # ibapi BarData-like: .date, .open, .high, .low, .close, .volume
+)
+```
+
+Silently no-ops on any failure (bad date format, DB error, etc.) so it is
+safe to call from hot paths like `on_bar` callbacks.
+
+---
+
 ### `purge(symbol, bar_size, what_to_show, use_rth) → int`
 
 Delete all bars and coverage for a series. Returns the number of bar rows
@@ -235,9 +256,49 @@ Deletes a series from the configured DB. No engine connection needed.
 ## Using BarStore in a Plugin
 
 See [Plugin Manual §9.1](Plugin-Manual#91-barstore--persistent-bar-cache) for
-the full in-plugin usage guide and API summary.
+the full reference and [§9.2](Plugin-Manual#92-get_bars_cached--barstore-backed-convenience-method)
+for the `get_bars_cached()` shortcut.
 
-Quick pattern:
+### Preferred pattern — `get_bars_cached`
+
+Use the built-in `PluginBase.get_bars_cached()` method instead of
+constructing a `BarStore` manually. It routes through the shared
+`historical/bars.db` and only calls IB for uncached ranges:
+
+```python
+from datetime import datetime, timedelta, timezone
+
+class MyPlugin(PluginBase):
+    def start(self) -> bool:
+        end_dt   = datetime.now(timezone.utc)
+        start_dt = end_dt - timedelta(days=30)
+        bars = self.get_bars_cached(
+            contract=ContractBuilder.etf("GLD"),
+            start_dt=start_dt, end_dt=end_dt,
+            bar_size_setting="5 mins",
+            what_to_show="TRADES", use_rth=True,
+        )
+        return True
+```
+
+### Live bars with auto-caching — `subscribe_live_bars`
+
+Every bar received via `subscribe_live_bars()` is automatically inserted
+into the shared BarStore — no manual `insert_bar` calls needed:
+
+```python
+def start(self) -> bool:
+    self._req = self.subscribe_live_bars(
+        contract=ContractBuilder.etf("GLD"),
+        on_bar=self._on_bar,
+        bar_size_setting="5 mins",
+        what_to_show="MIDPOINT",
+        use_rth=True,
+    )
+    return True
+```
+
+### Manual pattern (advanced)
 
 ```python
 from ib.bar_store import BarStore, duration_str

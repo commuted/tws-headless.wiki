@@ -179,7 +179,11 @@ You can also use the plugin's UUID (shown in `plugin list`):
 ### Check it's running
 ```bash
 ./ibctl.py plugin list
+# Output:
+#   momentum_5day   33bb850c  [running] enabled
+
 ./ibctl.py plugin status momentum_5day
+# Output: Plugin 'momentum_5day': running  (id: 33bb850c-...)
 ```
 
 ---
@@ -198,6 +202,8 @@ The plugin saves state, unsubscribes from streams and MessageBus, and transition
 ```bash
 ./ibctl.py plugin stop momentum_5day
 ```
+
+`plugin stop` is idempotent — it returns `[OK]` even if the plugin is already in `loaded` or `stopped` state. Only plugins in `running` or `frozen` state have their `stop()` method invoked.
 
 ### Unload a plugin
 Stops (if running) then removes it from the engine. Holdings remain in SQLite for the next load.
@@ -464,7 +470,7 @@ This signals the engine to:
 | `plugin unload NAME\|SLOT\|ID` | Unload plugin (stops first if needed) |
 | `plugin status NAME\|SLOT\|ID` | Plugin state, holdings summary |
 | `plugin start NAME\|SLOT\|ID` | Transition LOADED → STARTED |
-| `plugin stop NAME\|SLOT\|ID` | Transition STARTED/FROZEN → STOPPED |
+| `plugin stop NAME\|SLOT\|ID` | Transition running/frozen → stopped (idempotent from loaded/stopped) |
 | `plugin freeze NAME\|SLOT\|ID` | Pause signal generation, keep streams |
 | `plugin resume NAME\|SLOT\|ID` | Resume from FROZEN |
 | `plugin enable NAME\|SLOT\|ID` | Re-enable signal generation |

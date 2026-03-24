@@ -149,7 +149,7 @@ Each plugin maintains two ledgers:
 | `initial_funding` | Cash and positions at the time the plugin was funded |
 | `current_holdings` | Live cash balance and open positions |
 
-Holdings persist across restarts in SQLite (`~/.ib_plugin_store.db`). They are **plugin-internal bookkeeping** and do not constrain what IB actually holds.
+Holdings persist across restarts in SQLite. They are **plugin-internal bookkeeping** and do not constrain what IB actually holds.
 
 ### The Unassigned Plugin
 
@@ -200,7 +200,7 @@ For orders shared across multiple plugins (future feature), commission is split 
 
 ## State Persistence
 
-All persistence uses SQLite at `~/.ib_plugin_store.db`:
+All persistence uses SQLite. The plugin registry path is per-account — `~/.ib_plugin_store_<account_id>.db` — automatically selected at connect time based on the IB account number. Default (no account detected): `~/.ib_plugin_store.db`.
 
 | Table | Contents |
 |-------|----------|

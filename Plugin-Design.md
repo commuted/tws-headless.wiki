@@ -116,6 +116,8 @@ STOPPED
 UNLOADED
 ```
 
+> **CLI display:** `STARTED` is displayed as `running` in `plugin list` and `plugin status` output.
+
 `calculate_signals` is **not** called while the plugin is FROZEN or STOPPED.
 
 ---
@@ -171,7 +173,7 @@ Default implementation returns a generic "no custom commands" string.
 
 ## State Persistence
 
-State is stored in SQLite (`~/.ib_plugin_store.db`) and survives restarts.
+State is stored in SQLite and survives restarts. The registry path is per-account (`~/.ib_plugin_store_<account_id>.db`), selected automatically at engine start based on the connected IB account. Plugin state files (`state.json`, `holdings.json`, `instruments.json`) are likewise isolated under `plugins/<slot>/<account_id>/`.
 
 ```python
 # Save
@@ -304,6 +306,55 @@ bars = self.get_historical_data(
 ```
 
 Call this from `start()` or a background thread, never from `on_bar`/`on_tick`.
+
+### Cached historical data (`get_bars_cached`)
+
+Prefer `get_bars_cached` over `get_historical_data` for warm-up fetches —
+it routes through the shared `historical/bars.db` BarStore and only calls
+IB for uncached ranges:
+
+```python
+from datetime import datetime, timedelta, timezone
+
+def start(self) -> bool:
+    end_dt   = datetime.now(timezone.utc)
+    start_dt = end_dt - timedelta(days=5)
+    bars = self.get_bars_cached(
+        contract=ContractBuilder.etf("SPY"),
+        start_dt=start_dt,
+        end_dt=end_dt,
+        bar_size_setting="5 mins",
+        what_to_show="MIDPOINT",
+        use_rth=True,
+    )
+    return True
+```
+
+### Live bar subscription with auto-caching (`subscribe_live_bars`)
+
+Streams bars (backfill + live updates) **and automatically caches every bar**
+to the shared BarStore — no manual `insert_bar` calls needed:
+
+```python
+def start(self) -> bool:
+    self._req = self.subscribe_live_bars(
+        contract=ContractBuilder.etf("GLD"),
+        on_bar=self._on_bar,
+        duration_str="2 D",
+        bar_size_setting="5 mins",
+        what_to_show="MIDPOINT",
+        use_rth=True,
+    )
+    return True
+
+def stop(self) -> bool:
+    if self._req:
+        self.portfolio.cancel_historical_data(self._req)
+    return True
+```
+
+Bars cached this way are immediately available to `get_bars_cached` on the
+next restart.
 
 ---
 

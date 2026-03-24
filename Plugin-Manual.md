@@ -22,6 +22,8 @@ Complete reference for writing plugins for TWS Headless.
    - 8.4 [Cancelling streams](#84-cancelling-streams)
    - 8.5 [Buffered data accessors](#85-buffered-data-accessors)
 9. [Historical Data](#9-historical-data)
+   - [`get_bars_cached()` — BarStore-backed warm-up](#get_bars_cached--barstore-backed-warm-up)
+   - [`subscribe_live_bars()` — streaming with auto-caching](#subscribe_live_bars--streaming-with-auto-caching)
 10. [MessageBus — Publish / Subscribe](#10-messagebus--publish--subscribe)
 11. [Request Handling](#11-request-handling)
 12. [Trade Signals](#12-trade-signals)
@@ -236,6 +238,9 @@ STOPPED
 UNLOADED
 ```
 
+> **CLI display note:** `STARTED` is displayed as `running` in `plugin list` and `plugin status` output.
+> `LOADED`, `FROZEN`, `STOPPED`, and `ERROR` are shown as-is.
+
 ### `start(self) -> bool`
 
 Called once after load. Set up streams, subscribe to MessageBus channels,
@@ -268,6 +273,10 @@ def stop(self) -> bool:
     self.save_state({"counter": self._counter})
     return True
 ```
+
+> **Idempotency:** `plugin stop` succeeds even if the plugin is already in
+> `loaded` or `stopped` state — it returns `[OK]` without calling `stop()`.
+> Only `running` and `frozen` plugins have their `stop()` method invoked.
 
 ### `freeze(self) -> bool`
 
@@ -972,6 +981,68 @@ if bars is None:
 for b in bars:
     logger.info(f"{b.date}  O:{b.open}  H:{b.high}  L:{b.low}  C:{b.close}")
 ```
+
+---
+
+### `get_bars_cached()` — BarStore-backed warm-up
+
+Prefer this over `get_historical_data` for any warm-up fetch in `start()`.
+It reads from `historical/bars.db` first and only calls IB for uncached ranges.
+
+```python
+from datetime import datetime, timedelta, timezone
+
+def start(self) -> bool:
+    end_dt   = datetime.now(timezone.utc)
+    start_dt = end_dt - timedelta(days=5)
+    bars = self.get_bars_cached(
+        contract=ContractBuilder.etf("SPY"),
+        start_dt=start_dt,
+        end_dt=end_dt,
+        bar_size_setting="5 mins",
+        what_to_show="MIDPOINT",
+        use_rth=True,
+    )
+    # bars is a list of BarRecord namedtuples (same fields as get_historical_data)
+    return True
+```
+
+`force=True` bypasses the cache and re-fetches from IB (use after a
+corporate action or data correction).
+
+---
+
+### `subscribe_live_bars()` — streaming with auto-caching
+
+A hybrid method that delivers both a historical backfill and ongoing live
+bar updates, while automatically caching every bar to the shared BarStore.
+Ideal for paper accounts or strategies that need a rolling window of recent
+bars without re-fetching on each restart.
+
+```python
+def start(self) -> bool:
+    self._req = self.subscribe_live_bars(
+        contract=ContractBuilder.etf("GLD"),
+        on_bar=self._on_bar,
+        duration_str="2 D",           # backfill window
+        bar_size_setting="5 mins",
+        what_to_show="MIDPOINT",      # no live subscription needed
+        use_rth=True,
+    )
+    return True
+
+def _on_bar(self, bar) -> None:
+    # bar is ibapi BarData — .date, .open, .high, .low, .close, .volume
+    # Already cached to BarStore before this callback fires
+    self._last_close = bar.close
+
+def stop(self) -> bool:
+    if self._req is not None:
+        self.portfolio.cancel_historical_data(self._req)
+    return True
+```
+
+Returns the IB request ID (`int`) or `None` on error.
 
 ---
 
