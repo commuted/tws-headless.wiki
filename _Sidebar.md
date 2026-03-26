@@ -24,6 +24,7 @@
 - [Send a plugin request](CLI#how-do-i-send-a-custom-request-to-a-plugin)
 - [Manage instrument list](CLI#how-do-i-manage-a-plugins-instrument-list)
 - [Reconcile holdings](CLI#how-do-i-reconcile-plugin-holdings-with-ib)
+- [Move paper → live](CLI#how-do-i-move-a-plugin-from-paper-to-live)
 - [Shut down](CLI#how-do-i-shut-down-gracefully)
 - [Full command reference](CLI#full-command-reference)
 

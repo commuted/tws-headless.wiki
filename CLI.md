@@ -21,6 +21,7 @@
 - [How do I load multiple instances of a plugin?](#how-do-i-load-and-start-a-plugin)
 - [How do I manage a plugin's instrument list?](#how-do-i-manage-a-plugins-instrument-list)
 - [How do I reconcile plugin holdings with IB?](#how-do-i-reconcile-plugin-holdings-with-ib)
+- [How do I move a plugin from paper to live?](#how-do-i-move-a-plugin-from-paper-to-live)
 - [How do I shut down gracefully?](#how-do-i-shut-down-gracefully)
 - [Full Command Reference](#full-command-reference)
 
@@ -40,7 +41,7 @@
 ./ibctl.py positions
 ```
 
-### All loaded plugins
+### All plugins
 ```bash
 ./ibctl.py plugin list
 ```
@@ -157,7 +158,7 @@ With an optional descriptor (metadata tag visible in `plugin list`):
 ./ibctl.py plugin load plugins.momentum_5day.plugin "SPY momentum strategy"
 ```
 
-### Start a loaded plugin
+### Start an idle plugin
 ```bash
 ./ibctl.py plugin start momentum_5day
 ```
@@ -180,7 +181,7 @@ You can also use the plugin's UUID (shown in `plugin list`):
 ```bash
 ./ibctl.py plugin list
 # Output:
-#   momentum_5day   33bb850c  [running] enabled
+#   momentum_5day   33bb850c  [running]
 
 ./ibctl.py plugin status momentum_5day
 # Output: Plugin 'momentum_5day': running  (id: 33bb850c-...)
@@ -203,7 +204,7 @@ The plugin saves state, unsubscribes from streams and MessageBus, and transition
 ./ibctl.py plugin stop momentum_5day
 ```
 
-`plugin stop` is idempotent — it returns `[OK]` even if the plugin is already in `loaded` or `stopped` state. Only plugins in `running` or `frozen` state have their `stop()` method invoked.
+`plugin stop` is idempotent — it returns `[OK]` even if the plugin is already in `idle` or `stopped` state. Only plugins in `running` or `frozen` state have their `stop()` method invoked.
 
 ### Unload a plugin
 Stops (if running) then removes it from the engine. Holdings remain in SQLite for the next load.
@@ -425,6 +426,77 @@ Reconciliation is **advisory** — it reports differences but does not auto-corr
 
 ---
 
+## How do I move a plugin from paper to live?
+
+Paper and live accounts are completely isolated — each account gets its own plugin state, holdings, and registry. The export/import commands carry a plugin's configuration and tuning across the boundary without mixing the two accounts' ledgers.
+
+### What transfers
+
+| Transfers | Does not transfer |
+|-----------|------------------|
+| Instrument list (symbols, weights, bounds) | Cash balance |
+| Algorithm parameters | Positions |
+| Plugin state (run counters, signal history, learned metrics) | Commission history |
+| Source file path (so the class can be reloaded) | Account-specific P&L |
+
+Cash and positions start at zero on live — you fund the live instance through the normal transfer workflow after import.
+
+### Step 1 — Export the paper instance
+
+With the paper engine running:
+
+```bash
+./ibctl.py plugin export gld_usd_swap gld_usd_swap_paper.json
+```
+
+Stop the paper engine:
+```bash
+./ibctl.py stop
+```
+
+### Step 2 — Start the live engine
+
+Restart the engine pointed at your live account port (7496 for TWS live, 4001 for Gateway live):
+
+```bash
+python -m ib.run_engine --port 7496 --mode immediate
+```
+
+### Step 3 — Import the plugin
+
+```bash
+./ibctl.py plugin import gld_usd_swap_paper.json
+```
+
+The plugin is now in `idle` state with all instruments and parameters intact. Holdings start at zero — the paper positions are not carried over.
+
+### Step 4 — Fund and start
+
+```bash
+# Move cash from the unassigned pool into the plugin
+./ibctl.py transfer cash _unassigned gld_usd_swap 150000 --confirm
+
+# Start signal generation
+./ibctl.py plugin start gld_usd_swap
+```
+
+### Step 5 — Verify
+
+```bash
+./ibctl.py plugin dump gld_usd_swap
+./ibctl.py reconcile
+```
+
+Reconciliation should show zero discrepancies at this point since no positions have been taken yet.
+
+### Notes
+
+- If you want to run paper and live simultaneously under different slot names, import with a slot override: `plugin import gld_usd_swap_paper.json gld_usd_swap_live`
+- The export file is plain JSON — you can edit the `slot` or `account_id` fields by hand before importing if needed
+- The engine must be connected before `plugin import` will work; the class file must be accessible at the path recorded in the export
+
+---
+
 ## How do I shut down gracefully?
 
 ```bash
@@ -465,12 +537,12 @@ This signals the engine to:
 
 | Command | Description |
 |---------|-------------|
-| `plugin list` | All loaded plugins, their state, instance ID |
+| `plugin list` | All plugins, their state, instance ID |
 | `plugin load PATH[=SLOT] [DESC]` | Load plugin; optional `=SLOT` assigns instance key |
 | `plugin unload NAME\|SLOT\|ID` | Unload plugin (stops first if needed) |
 | `plugin status NAME\|SLOT\|ID` | Plugin state, holdings summary |
-| `plugin start NAME\|SLOT\|ID` | Transition LOADED → STARTED |
-| `plugin stop NAME\|SLOT\|ID` | Transition running/frozen → stopped (idempotent from loaded/stopped) |
+| `plugin start NAME\|SLOT\|ID` | Transition idle → running |
+| `plugin stop NAME\|SLOT\|ID` | Transition running/frozen → stopped (idempotent from idle/stopped) |
 | `plugin freeze NAME\|SLOT\|ID` | Pause signal generation, keep streams |
 | `plugin resume NAME\|SLOT\|ID` | Resume from FROZEN |
 | `plugin enable NAME\|SLOT\|ID` | Re-enable signal generation |
